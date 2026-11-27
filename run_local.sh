@@ -2,6 +2,7 @@
 # Menjalankan seluruh proyek di laptop (Linux / macOS / WSL) dengan Spark lokal.
 #   ./run_local.sh            -> 5 juta baris
 #   ./run_local.sh 1000000    -> versi ringan 1 juta baris
+# PostgreSQL harus berjalan; atur POSTGRES_PASSWORD dan variabel koneksi sebelum menjalankan.
 set -e
 cd "$(dirname "$0")"
 ROWS="${1:-5000000}"

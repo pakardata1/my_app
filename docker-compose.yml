@@ -1,9 +1,11 @@
 # ============================================================================
-# KLASTER SPARK VIRTUAL -- 1 master + 2 worker + pipeline + dashboard
+# KLASTER SPARK VIRTUAL -- Spark + PostgreSQL + pipeline + dashboard
 #
-#   docker compose up -d --build spark-master spark-worker-1 spark-worker-2
-#   docker compose run --rm pipeline          # jalankan pipeline di klaster
-#   docker compose up -d dashboard            # buka http://localhost:8501
+#   export POSTGRES_PASSWORD='ganti-dengan-password-anda'
+#   docker compose up -d --build postgres spark-master spark-worker-1 spark-worker-2
+#   docker compose run --rm pipeline          # jalankan pipeline dan isi tabel Gold
+#   docker compose up -d dashboard
+#   http://localhost:8501                     # dashboard
 #   docker compose down                       # matikan semua
 #
 # UI yang bisa dibuka di peramban:
@@ -25,7 +27,33 @@ x-spark-umum: &spark-umum
     - ./:/opt/project
   networks: [bigdata]
 
+x-postgres-client-env: &postgres-client-env
+  POSTGRES_HOST: postgres
+  POSTGRES_PORT: "5432"
+  POSTGRES_DB: ${POSTGRES_DB:-bigdata_sales}
+  POSTGRES_USER: ${POSTGRES_USER:-bigdata}
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in your environment}
+
 services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: bd-postgres
+    hostname: postgres
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-bigdata_sales}
+      POSTGRES_USER: ${POSTGRES_USER:-bigdata}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in your environment}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "${POSTGRES_HOST_PORT:-5432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    networks: [bigdata]
+
   spark-master:
     <<: *spark-umum
     container_name: spark-master
@@ -65,8 +93,17 @@ services:
     container_name: spark-pipeline
     hostname: spark-pipeline
     profiles: ["pipeline"]          # hanya jalan bila dipanggil: docker compose run --rm pipeline
-    depends_on: [spark-master, spark-worker-1, spark-worker-2]
+    depends_on:
+      spark-master:
+        condition: service_started
+      spark-worker-1:
+        condition: service_started
+      spark-worker-2:
+        condition: service_started
+      postgres:
+        condition: service_healthy
     environment:
+      <<: *postgres-client-env
       SPARK_MASTER: spark://spark-master:7077
       SPARK_DRIVER_HOST: spark-pipeline
       SPARK_DRIVER_MEMORY: 1g
@@ -80,6 +117,11 @@ services:
     <<: *spark-umum
     container_name: bd-dashboard
     hostname: bd-dashboard
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      <<: *postgres-client-env
     command: >
       python3 -m streamlit run dashboard/app.py
       --server.address 0.0.0.0 --server.port 8501 --server.headless true
@@ -89,3 +131,6 @@ services:
 networks:
   bigdata:
     driver: bridge
+
+volumes:
+  postgres_data:

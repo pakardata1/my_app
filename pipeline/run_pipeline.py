@@ -23,6 +23,7 @@ import step1_bronze  # noqa: E402
 import step2_silver  # noqa: E402
 import step3_gold  # noqa: E402
 import step4_laporan_statis  # noqa: E402
+from load_postgres import muat_gold_ke_postgres  # noqa: E402
 from spark_session import buat_spark, info_spark  # noqa: E402
 
 
@@ -91,6 +92,7 @@ def main():
     }
     with open(os.path.join(config.GOLD_DIR, "gold_metadata.json"), "w") as f:
         json.dump(meta, f, indent=2, default=str)
+    muat_gold_ke_postgres()
     print("=" * 70)
     print(json.dumps(meta, indent=2, default=str))
     spark.stop()

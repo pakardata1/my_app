@@ -2,9 +2,9 @@
 REM Menjalankan proyek di Windows dengan Spark lokal.
 REM   run_local.bat            -> 5 juta baris
 REM   run_local.bat 1000000    -> versi ringan 1 juta baris
+REM PostgreSQL harus berjalan; atur POSTGRES_PASSWORD dan variabel koneksi sebelum menjalankan.
 REM Catatan: menulis Parquet dengan Spark di Windows butuh winutils.exe + HADOOP_HOME.
-REM Bila gagal, pakai Docker (docker compose) atau WSL. Dashboard tetap bisa dibuka
-REM tanpa Spark karena tabel gold sudah disertakan di folder data\gold.
+REM Bila gagal, pakai Docker (docker compose) atau WSL.
 cd /d %~dp0
 set ROWS=%1
 if "%ROWS%"=="" set ROWS=5000000

@@ -5,3 +5,4 @@ pyarrow>=14
 matplotlib>=3.7
 streamlit>=1.50
 plotly>=5.20
+psycopg2-binary>=2.9

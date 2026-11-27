@@ -42,6 +42,15 @@ OUTPUT_DIR = os.environ.get("OUTPUT_DIR", os.path.join(ROOT, "output"))
 FIG_DIR = os.path.join(OUTPUT_DIR, "figures")
 
 # ----------------------------------------------------------------------------
+# PostgreSQL (lapisan penyajian tabel GOLD untuk dashboard)
+# ----------------------------------------------------------------------------
+POSTGRES_HOST = os.environ.get("POSTGRES_HOST", "localhost")
+POSTGRES_PORT = int(os.environ.get("POSTGRES_PORT", "5432"))
+POSTGRES_DB = os.environ.get("POSTGRES_DB", "bigdata_sales")
+POSTGRES_USER = os.environ.get("POSTGRES_USER", "bigdata")
+POSTGRES_PASSWORD = os.environ.get("POSTGRES_PASSWORD", "")
+
+# ----------------------------------------------------------------------------
 # Dimensi bisnis
 # ----------------------------------------------------------------------------
 PROVINSI = {

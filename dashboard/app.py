@@ -1,8 +1,8 @@
 """
 DASHBOARD PENJUALAN NASIONAL -- Big Data Visualization (BD P09)
 
-Dashboard ini HANYA membaca tabel gold hasil pipeline Spark (ribuan baris),
-bukan jutaan baris data mentah. Itulah sebabnya setiap klik filter terasa instan.
+Dashboard hanya membaca tabel Gold PostgreSQL hasil agregasi pipeline Spark
+(ribuan baris), bukan jutaan baris data mentah.
 
 Jalankan:  streamlit run dashboard/app.py
 """
@@ -14,6 +14,7 @@ import numpy as np
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
+import psycopg2
 import streamlit as st
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -93,29 +94,73 @@ div[data-testid="stDataFrame"] {border:1px solid var(--line);border-radius:12px;
 
 
 # ------------------------------------------------------------------ data
-def _mtime():
-    jalur = os.path.join(config.GOLD_DIR, "gold_metadata.json")
-    return os.path.getmtime(jalur) if os.path.exists(jalur) else 0
+TABEL_GOLD = (
+    "gold_cube",
+    "gold_rollup_wilayah",
+    "gold_harian",
+    "gold_heatmap_kirim_rating",
+    "gold_kuantil_kirim",
+    "gold_kuantil_nilai",
+    "gold_jam_hari",
+    "gold_metode_bayar",
+    "gold_data_quality",
+)
+
+
+def koneksi_postgres():
+    return psycopg2.connect(
+        host=config.POSTGRES_HOST,
+        port=config.POSTGRES_PORT,
+        dbname=config.POSTGRES_DB,
+        user=config.POSTGRES_USER,
+        password=config.POSTGRES_PASSWORD,
+        connect_timeout=5,
+    )
+
+
+def versi_database():
+    conn = koneksi_postgres()
+    try:
+        with conn.cursor() as kursor:
+            kursor.execute("SELECT loaded_at::text FROM gold_metadata WHERE id = 1")
+            baris = kursor.fetchone()
+            if baris is None:
+                raise RuntimeError("Tabel GOLD belum dimuat ke PostgreSQL.")
+            return baris[0]
+    finally:
+        conn.close()
 
 
 @st.cache_data(show_spinner="Membaca tabel gold ...")
-def muat_gold(_versi):
+def muat_gold(versi):
+    del versi  # Versi menjadi kunci cache agar muatan diperbarui setelah pipeline selesai.
     g = {}
-    for berkas in os.listdir(config.GOLD_DIR):
-        if berkas.endswith(".parquet"):
-            g[berkas.replace(".parquet", "")] = pd.read_parquet(os.path.join(config.GOLD_DIR, berkas))
-    with open(os.path.join(config.GOLD_DIR, "gold_metadata.json")) as f:
-        g["meta"] = json.load(f)
+    conn = koneksi_postgres()
+    try:
+        conn.set_session(isolation_level="REPEATABLE READ", readonly=True)
+        for nama in TABEL_GOLD:
+            g[nama] = pd.read_sql_query(f'SELECT * FROM "{nama}"', conn)
+        with conn.cursor() as kursor:
+            kursor.execute("SELECT metadata FROM gold_metadata WHERE id = 1")
+            baris = kursor.fetchone()
+            if baris is None:
+                raise RuntimeError("Metadata GOLD belum dimuat ke PostgreSQL.")
+            g["meta"] = baris[0] if isinstance(baris[0], dict) else json.loads(baris[0])
+    finally:
+        conn.close()
     g["gold_harian"]["tanggal"] = pd.to_datetime(g["gold_harian"]["tanggal"])
     return g
 
 
-if not os.path.exists(os.path.join(config.GOLD_DIR, "gold_cube.parquet")):
-    st.error("Tabel gold belum ada. Jalankan pipeline Spark terlebih dahulu:\n\n"
-             "`python pipeline/run_pipeline.py --rows 1000000`")
+try:
+    G = muat_gold(versi_database())
+except (psycopg2.Error, RuntimeError) as exc:
+    st.error("Dashboard belum dapat membaca PostgreSQL atau tabel GOLD belum tersedia.")
+    st.info("Jalankan `docker compose up -d postgres`, lalu `python pipeline/load_postgres.py` "
+            "(atau jalankan pipeline Spark untuk membuat ulang datanya).")
+    st.caption(f"Detail: {exc}")
     st.stop()
 
-G = muat_gold(_mtime())
 cube, meta = G["gold_cube"], G["meta"]
 BULAN = sorted(cube["bulan"].dropna().unique())
 PROVINSI = sorted(cube["provinsi"].dropna().unique())
@@ -497,11 +542,9 @@ with tab5:
     st.markdown("#### Unduh tabel gold (CSV untuk Excel / Power BI)")
     kolom = st.columns(4)
     for i, (nama, n) in enumerate(meta["baris_gold"].items()):
-        jalur = os.path.join(config.GOLD_DIR, "csv", f"{nama}.csv")
-        if os.path.exists(jalur):
-            with open(jalur, "rb") as f:
-                kolom[i % 4].download_button(f"⬇️ {nama} ({n:,} baris)", f, file_name=f"{nama}.csv",
-                                             mime="text/csv", width="stretch")
+        csv_data = G[nama].to_csv(index=False).encode("utf-8")
+        kolom[i % 4].download_button(f"⬇️ {nama} ({n:,} baris)", csv_data,
+                                     file_name=f"{nama}.csv", mime="text/csv", width="stretch")
 
 st.markdown("---")
 st.caption(f"Sumber: tabel gold pipeline Spark BD-P09 (data sintetis) · diperbarui {meta['diperbarui_pada']} · "

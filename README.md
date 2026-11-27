@@ -1,13 +1,14 @@
 # Proyek Penerapan BD P09 — Big Data Visualization
 
-**Dashboard Penjualan Marketplace Nasional dengan Apache Spark**
+**Dashboard Penjualan Marketplace Nasional dengan Apache Spark dan PostgreSQL**
 
-Contoh penerapan lengkap materi *Pertemuan 9: Visualisasi Dataset Skala Besar dan Integrasi Dashboard*. Proyek ini memuat tiga komponen dalam satu folder:
+Contoh penerapan lengkap materi *Pertemuan 9: Visualisasi Dataset Skala Besar dan Integrasi Dashboard*. Proyek ini memuat empat komponen dalam satu folder:
 
 | Komponen | Isi | Lokasi |
 |---|---|---|
 | **Big Data** | 5 juta pesanan (bisa dinaikkan ke puluhan juta) dibangkitkan langsung di Spark, lengkap dengan "kotoran" data nyata | `pipeline/step1_bronze.py` |
 | **Spark virtual** | Mode lokal `local[*]` **atau** klaster Spark virtual 1 master + 2 worker lewat Docker Compose | `pipeline/spark_session.py`, `docker-compose.yml`, `Dockerfile` |
+| **Database** | PostgreSQL menyimpan tabel Gold hasil agregasi Spark; dashboard membaca tabel Gold dari database | `pipeline/load_postgres.py`, `docker-compose.yml` |
 | **Dashboard** | Dashboard interaktif Streamlit (5 tab, filter, KPI, drill-down) + dashboard PNG statis untuk laporan | `dashboard/app.py`, `output/figures/` |
 
 ---
@@ -15,17 +16,17 @@ Contoh penerapan lengkap materi *Pertemuan 9: Visualisasi Dataset Skala Besar da
 ## 1. Arsitektur
 
 ```
- spark.range(5 jt)        BRONZE                SILVER                  GOLD                     VISUALISASI
- ┌──────────────┐   ┌─────────────────┐   ┌──────────────────┐   ┌───────────────────────┐   ┌──────────────────────┐
- │ Pembangkit   │──▶│ Parquet mentah  │──▶│ bersih + diperkaya│──▶│ cube · rollup         │──▶│ Streamlit (interaktif)│
- │ data (Spark) │   │ partisi bulan   │   │ partisi bulan     │   │ kuantil · heatmap     │   │ PNG laporan (statis)  │
- └──────────────┘   │ + duplikat,     │   │ dedup, normalisasi│   │ deret waktu + MA7     │   │ CSV → Excel/Power BI  │
-                    │ data kotor      │   │ flag kualitas data│   │ (± 7.500 baris total) │   └──────────────────────┘
-                    └─────────────────┘   └──────────────────┘   └───────────────────────┘
-        └──────────────────────── Apache Spark (local[*] atau spark://spark-master:7077) ──────────┘
+ spark.range(5 jt)       BRONZE                 SILVER                 GOLD                   DATABASE             VISUALISASI
+ ┌──────────────┐   ┌─────────────────┐   ┌──────────────────┐   ┌───────────────────┐   ┌────────────────┐   ┌──────────────────────┐
+ │ Pembangkit   │──▶│ Parquet mentah  │──▶│ bersih + diperkaya│──▶│ cube · rollup     │──▶│ PostgreSQL     │──▶│ Streamlit (interaktif)│
+ │ data (Spark) │   │ partisi bulan   │   │ partisi bulan     │   │ kuantil · heatmap │   │ tabel Gold     │   │ PNG laporan (statis)  │
+ └──────────────┘   │ + duplikat,     │   │ dedup, normalisasi│   │ deret waktu + MA7 │   │ (± 7.500 baris)│   │ CSV → Excel/Power BI  │
+                    │ data kotor      │   │ flag kualitas data│   └───────────────────┘   └────────────────┘   └──────────────────────┘
+                    └─────────────────┘   └──────────────────┘
+        └──────────────────────── Apache Spark (local[*] atau spark://spark-master:7077) ─────────────────────────┘
 ```
 
-Prinsip yang diterapkan: **agregasi di klaster, visualisasi di driver**. Dashboard tidak pernah membaca 5 juta baris; ia hanya membaca tabel *gold* berukuran ribuan baris, sehingga setiap klik filter terasa instan.
+Prinsip yang diterapkan: **agregasi di klaster, penyimpanan analitik di PostgreSQL, visualisasi dari tabel Gold**. Lima juta baris mentah diproses Spark; PostgreSQL hanya menerima tabel Gold berukuran ribuan baris, bukan salinan data mentah.
 
 ## 2. Struktur folder
 
@@ -36,7 +37,7 @@ BD_P09_Proyek_Dashboard_Penjualan/
 ├── requirements.txt
 ├── run_local.sh / run_local.bat ← jalankan semuanya dengan satu perintah
 ├── Dockerfile                   ← image klaster Spark virtual
-├── docker-compose.yml           ← master + 2 worker + pipeline + dashboard
+├── docker-compose.yml           ← master + 2 worker + PostgreSQL + pipeline + dashboard
 ├── .streamlit/config.toml       ← tema dashboard
 ├── pipeline/
 │   ├── spark_session.py         ← SparkSession yang sama untuk lokal & klaster
@@ -44,48 +45,56 @@ BD_P09_Proyek_Dashboard_Penjualan/
 │   ├── step2_silver.py          ← pembersihan, normalisasi, laporan kualitas data
 │   ├── step3_gold.py            ← cube, rollup, GROUPING SETS, kuantil, MA7
 │   ├── step4_laporan_statis.py  ← 5 grafik PNG (teknik-teknik P9)
+│   ├── load_postgres.py         ← muat tabel Gold Parquet secara transaksional
 │   └── run_pipeline.py          ← menjalankan langkah 1–4 + uji latensi + metadata
 ├── dashboard/
 │   └── app.py                   ← dashboard Streamlit interaktif
 ├── data/
 │   ├── bronze/  silver/         ← dibuat saat pipeline dijalankan (tidak disertakan di zip)
-│   └── gold/                    ← SUDAH DISERTAKAN (*.parquet, csv/, gold_metadata.json)
+│   └── gold/                    ← data awal (*.parquet, csv/, gold_metadata.json)
 └── output/figures/              ← PNG hasil langkah 4 (sudah disertakan)
 ```
 
-> Tabel *gold* hasil eksekusi 5 juta baris **sudah disertakan**, sehingga dashboard bisa langsung dibuka tanpa menjalankan Spark (Cara A).
+Tabel Gold bawaan dapat dimuat ke PostgreSQL tanpa menjalankan Spark. Data mentah dan tabel Gold tetap disimpan sebagai Parquet untuk proses batch/reproses; database menjadi serving layer untuk dashboard.
 
 ## 3. Cara menjalankan
 
-### Cara A — Dashboard saja (paling cepat, tanpa Spark/Java)
+### Cara A — Dashboard saja (tanpa Spark/Java)
 
 ```bash
-pip install streamlit plotly pandas pyarrow
+export POSTGRES_PASSWORD='ganti-dengan-password-anda'
+docker compose up -d postgres
+pip install streamlit plotly pandas pyarrow psycopg2-binary
+python pipeline/load_postgres.py
 streamlit run dashboard/app.py
 ```
-Buka `http://localhost:8501`.
+Buka `http://localhost:8501`. Loader memasukkan tabel Gold yang disertakan ke PostgreSQL.
 
 ### Cara B — Spark lokal `local[*]` (laptop)
 
 Prasyarat: Python 3.9+ dan **Java JDK 17 atau 21** (mis. Eclipse Temurin), `java -version` harus berjalan.
 
 ```bash
+export POSTGRES_PASSWORD='ganti-dengan-password-anda'
+docker compose up -d postgres
 pip install -r requirements.txt
 python pipeline/run_pipeline.py --rows 5000000     # turunkan ke 1000000 bila RAM < 8 GB
 streamlit run dashboard/app.py
 ```
-Atau cukup `./run_local.sh` (Linux/macOS/WSL) / `run_local.bat` (Windows).
+Atau gunakan `./run_local.sh` (Linux/macOS/WSL) / `run_local.bat` (Windows) setelah PostgreSQL berjalan dan variabel koneksi database tersedia.
+Di PowerShell, atur password dengan `$env:POSTGRES_PASSWORD="ganti-dengan-password-anda"` sebelum menjalankan Docker Compose dan aplikasi lokal.
 Selama pipeline berjalan, buka **Spark UI** di `http://localhost:4040` untuk melihat *job*, *stage*, dan DAG.
 
-Langkah dapat dijalankan satu per satu: `python pipeline/step1_bronze.py`, lalu `step2_silver.py`, `step3_gold.py`, `step4_laporan_statis.py`.
+Langkah dapat dijalankan satu per satu: `step1_bronze.py`, `step2_silver.py`, `step3_gold.py`, lalu `step4_laporan_statis.py`. Setelah itu muat hasilnya ke database dengan `python pipeline/load_postgres.py`.
 
 ### Cara C — Klaster Spark virtual dengan Docker (1 master + 2 worker)
 
 Prasyarat: Docker Desktop (Windows/macOS) atau Docker Engine + Compose (Linux), RAM bebas ± 6 GB.
 
 ```bash
-# 1) Nyalakan klaster
-docker compose up -d --build spark-master spark-worker-1 spark-worker-2
+# 1) Atur password dan nyalakan PostgreSQL serta klaster
+export POSTGRES_PASSWORD='ganti-dengan-password-anda'
+docker compose up -d --build postgres spark-master spark-worker-1 spark-worker-2
 
 # 2) Cek dua worker sudah terdaftar
 #    buka http://localhost:8080  (Spark Master UI)
@@ -94,7 +103,7 @@ docker compose up -d --build spark-master spark-worker-1 spark-worker-2
 docker compose run --rm --service-ports pipeline
 #    selama berjalan: http://localhost:4040 (Spark UI aplikasi)
 
-# 4) Nyalakan dashboard
+# 4) Nyalakan dashboard (membaca tabel Gold dari PostgreSQL)
 docker compose up -d dashboard
 #    buka http://localhost:8501
 
@@ -107,11 +116,14 @@ docker compose down
 | `http://localhost:8080` | Spark Master: daftar worker, core, memori, aplikasi berjalan |
 | `http://localhost:8081`, `:8082` | UI masing-masing worker (log executor) |
 | `http://localhost:4040` | Spark UI aplikasi: job, stage, DAG, SQL plan |
+| `localhost:5432` | PostgreSQL: tabel Gold serving layer |
 | `http://localhost:8501` | Dashboard Streamlit |
 
 Ubah ukuran data lewat variabel `N_ROWS` pada layanan `pipeline` di `docker-compose.yml` (mis. `"20000000"`). Tambah worker dengan menyalin blok `spark-worker-2`.
 
-**Mengapa disebut klaster "virtual"?** Setiap kontainer berperan seperti satu mesin: master mengatur sumber daya, worker menjalankan *executor*, dan driver mengirim pekerjaan. Kode Python yang sama dipakai di Cara B dan Cara C; yang berbeda hanya nilai `SPARK_MASTER` (`local[*]` vs `spark://spark-master:7077`). Folder proyek di-*mount* ke semua kontainer sebagai pengganti HDFS/S3.
+**Mengapa disebut klaster "virtual"?** Setiap kontainer berperan seperti satu mesin: master mengatur sumber daya, worker menjalankan *executor*, dan driver mengirim pekerjaan. Kode Python yang sama dipakai di Cara B dan Cara C; yang berbeda hanya nilai `SPARK_MASTER` (`local[*]` vs `spark://spark-master:7077`). Parquet menjadi data lake Bronze/Silver/Gold, sedangkan PostgreSQL menyimpan Gold yang siap dibaca dashboard.
+
+Variabel koneksi dapat diatur melalui `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DB`, `POSTGRES_USER`, dan `POSTGRES_PASSWORD`. Di Docker Compose, dashboard dan pipeline otomatis memakai hostname `postgres`.
 
 ## 4. Data: 5 juta pesanan marketplace (sintetis)
 
@@ -140,7 +152,8 @@ Periode 1 Okt 2025 – 30 Sep 2026, 10 provinsi, 6 kategori, 3 kanal, 5 metode b
 | `gold_jam_hari` | `GROUPING SETS` | Heatmap jam × hari |
 | `gold_metode_bayar` | `groupBy().pivot("status")` | Tingkat pembatalan per metode bayar |
 | `gold_data_quality` | agregasi kondisi di silver | Laporan kualitas data |
-| `gold_metadata.json` | — | Waktu pembaruan, ukuran tiap lapisan, durasi, latensi |
+| `gold_metadata` (PostgreSQL) | Metadata pipeline | Waktu pemuatan dan informasi pipeline |
+| `gold_metadata.json` (Parquet lokal) | — | Waktu pembaruan, ukuran tiap lapisan, durasi, latensi |
 
 **Membaca `grouping_id` (kolom `gid`) pada `gold_cube`:** bit 4 = bulan diagregasi, bit 2 = provinsi diagregasi, bit 1 = kategori diagregasi.
 
@@ -168,6 +181,8 @@ Periode 1 Okt 2025 – 30 Sep 2026, 10 provinsi, 6 kategori, 3 kanal, 5 metode b
 | Pipeline & Kualitas Data | Diagram arsitektur, jumlah baris & ukuran tiap lapisan, latensi gold vs silver, unduh CSV | Transparansi sumber & waktu pembaruan |
 
 Filter di sidebar: **provinsi**, **kategori**, **rentang bulan**.
+
+Tabel Gold disimpan sebagai tabel PostgreSQL dengan nama yang sama. `gold_metadata` mencatat metadata pipeline dan waktu pemuatan terakhir. Loader mengganti semua tabel dalam satu transaksi agar dashboard tidak membaca hasil pemuatan parsial.
 
 ## 7. Grafik statis untuk laporan (`output/figures/`)
 
