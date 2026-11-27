@@ -23,17 +23,72 @@ import config  # noqa: E402
 BIRU, MERAH, ABU, HIJAU = "#257de0", "#ec4647", "#b8b8b8", "#008a17"
 SEMUA = "(Semua)"
 NAMA_HARI = {1: "Sen", 2: "Sel", 3: "Rab", 4: "Kam", 5: "Jum", 6: "Sab", 7: "Min"}
-TEMA = dict(template="plotly_white", margin=dict(l=10, r=10, t=50, b=10),
-            font=dict(family="Inter, Segoe UI, sans-serif", size=12),
+TEMA = dict(template="plotly_white", paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="white",
+            margin=dict(l=10, r=10, t=50, b=10),
+            font=dict(family="Inter, Segoe UI, sans-serif", size=12, color="#344054"),
             hoverlabel=dict(bgcolor="white"))
 
 st.set_page_config(page_title="Dashboard Penjualan Nasional", page_icon="📊", layout="wide")
 st.markdown("""
 <style>
-div[data-testid="stMetric"] {background:#f6f8fc;border:1px solid #e1e6f0;border-radius:10px;padding:10px 14px;}
-div[data-testid="stMetricLabel"] p {font-size:0.85rem;color:#555;}
-div[data-testid="stMetricValue"] {font-size:1.55rem;}
-.block-container {padding-top:1.6rem;}
+:root {
+    --ink: #172b4d;
+    --muted: #667085;
+    --line: #e5eaf2;
+    --blue: #257de0;
+}
+.stApp {background:#f5f7fb;color:var(--ink);}
+[data-testid="stHeader"] {background:rgba(245,247,251,.9);}
+.block-container {max-width:1600px;padding-top:1.8rem;padding-bottom:2.5rem;}
+div[data-testid="stSidebar"] {background:#fff;border-right:1px solid var(--line);}
+div[data-testid="stSidebar"] h1 {color:var(--ink);font-size:1.25rem;}
+.dashboard-header {
+    padding:1.5rem 1.8rem;
+    margin-bottom:1rem;
+    border:1px solid #dce8f8;
+    border-radius:18px;
+    background:linear-gradient(115deg,#fff 15%,#edf5ff 100%);
+    box-shadow:0 8px 24px rgba(31,65,114,.06);
+}
+.dashboard-kicker {
+    color:var(--blue);
+    font-size:.72rem;
+    font-weight:700;
+    letter-spacing:.12em;
+    margin-bottom:.45rem;
+}
+.dashboard-header h1 {color:var(--ink);font-size:2rem;margin:0 0 .35rem 0;}
+.dashboard-header p {color:var(--muted);font-size:.96rem;margin:0;}
+div[data-testid="stMetric"] {
+    min-height:108px;
+    background:#fff;
+    border:1px solid var(--line);
+    border-radius:14px;
+    padding:14px 16px;
+    box-shadow:0 4px 14px rgba(31,65,114,.045);
+    transition:transform .16s ease, box-shadow .16s ease;
+}
+div[data-testid="stMetric"]:hover {
+    transform:translateY(-2px);
+    box-shadow:0 8px 20px rgba(31,65,114,.09);
+}
+div[data-testid="stMetricLabel"] p {font-size:.8rem;color:var(--muted);font-weight:600;}
+div[data-testid="stMetricValue"] {font-size:1.5rem;color:var(--ink);}
+div[data-testid="stTabs"] button {font-weight:600;color:var(--muted);}
+div[data-testid="stTabs"] button[aria-selected="true"] {color:var(--blue);}
+div[data-testid="stPlotlyChart"] {
+    background:#fff;
+    border:1px solid var(--line);
+    border-radius:14px;
+    padding:6px;
+    box-shadow:0 4px 14px rgba(31,65,114,.04);
+}
+div[data-testid="stDataFrame"] {border:1px solid var(--line);border-radius:12px;overflow:hidden;}
+@media (max-width: 700px) {
+    .block-container {padding:1rem .8rem 2rem;}
+    .dashboard-header {padding:1.2rem;}
+    .dashboard-header h1 {font-size:1.55rem;}
+}
 </style>""", unsafe_allow_html=True)
 
 
@@ -153,13 +208,21 @@ st.sidebar.caption("Pembanding KPI = periode sebelumnya dengan panjang yang sama
 lingkup = " · ".join(x for x in [f_prov if f_prov != SEMUA else "Nasional",
                                  f_kat if f_kat != SEMUA else "semua kategori",
                                  f"{b_awal} s.d. {b_akhir}"])
-st.title("📊 Dashboard Penjualan Nasional")
-st.caption(f"Lingkup: **{lingkup}** — data sintetis marketplace, diolah dengan Apache Spark")
+st.markdown("""
+<div class="dashboard-header">
+  <div class="dashboard-kicker">INSIGHT PENJUALAN · APACHE SPARK</div>
+  <h1>Dashboard Penjualan Nasional</h1>
+  <p>Pantau tren omzet, performa wilayah, logistik, dan perilaku pelanggan.</p>
+</div>
+""", unsafe_allow_html=True)
+st.caption(f"📍 Lingkup: **{lingkup}** · Data sintetis marketplace")
 
 kini = ringkas(pilih_cube(f_prov, f_kat, bulan_aktif))
 lalu = ringkas(pilih_cube(f_prov, f_kat, bulan_lalu)) if bulan_lalu else None
 L = (lambda k: lalu[k]) if lalu is not None else (lambda k: None)
 
+st.markdown("#### Ringkasan performa")
+st.caption("Perubahan dibanding periode sebelumnya dengan durasi yang sama.")
 k = st.columns(6)
 k[0].metric("Omzet bersih", rp(kini.omzet), delta_pct(kini.omzet, L("omzet")))
 k[1].metric("Pesanan", f"{int(kini.pesanan):,}", delta_pct(kini.pesanan, L("pesanan")))
