@@ -4,6 +4,8 @@
 
 Contoh penerapan lengkap materi *Pertemuan 9: Visualisasi Dataset Skala Besar dan Integrasi Dashboard*. Proyek ini memuat empat komponen dalam satu folder:
 
+Panduan Git dan deployment tersedia di [Deploy.md](./Deploy.md).
+
 | Komponen | Isi | Lokasi |
 |---|---|---|
 | **Big Data** | 5 juta pesanan (bisa dinaikkan ke puluhan juta) dibangkitkan langsung di Spark, lengkap dengan "kotoran" data nyata | `pipeline/step1_bronze.py` |
@@ -35,10 +37,9 @@ BD_P09_Proyek_Dashboard_Penjualan/
 ├── README.md                    ← panduan ini
 ├── config.py                    ← semua pengaturan (jumlah baris, master Spark, folder)
 ├── requirements.txt
-├── run_local.sh / run_local.bat ← jalankan semuanya dengan satu perintah
+├── run_local.sh / run_local.bat ← pipeline Spark lokal + dashboard
 ├── Dockerfile                   ← image klaster Spark virtual
 ├── docker-compose.yml           ← master + 2 worker + PostgreSQL + pipeline + dashboard
-├── .streamlit/config.toml       ← tema dashboard
 ├── pipeline/
 │   ├── spark_session.py         ← SparkSession yang sama untuk lokal & klaster
 │   ├── step1_bronze.py          ← membangkitkan Big Data mentah (+ data kotor)
@@ -69,10 +70,11 @@ python pipeline/load_postgres.py
 streamlit run dashboard/app.py
 ```
 Buka `http://localhost:8501`. Loader memasukkan tabel Gold yang disertakan ke PostgreSQL.
+Untuk password di PowerShell, gunakan `$env:POSTGRES_PASSWORD="ganti-dengan-password-anda"`.
 
 ### Cara B — Spark lokal `local[*]` (laptop)
 
-Prasyarat: Python 3.9+ dan **Java JDK 17 atau 21** (mis. Eclipse Temurin), `java -version` harus berjalan.
+Prasyarat: Python 3.9+, **Java JDK 17 atau 21** (mis. Eclipse Temurin), PostgreSQL aktif, serta `java -version` berhasil.
 
 ```bash
 export POSTGRES_PASSWORD='ganti-dengan-password-anda'
@@ -82,10 +84,10 @@ python pipeline/run_pipeline.py --rows 5000000     # turunkan ke 1000000 bila RA
 streamlit run dashboard/app.py
 ```
 Atau gunakan `./run_local.sh` (Linux/macOS/WSL) / `run_local.bat` (Windows) setelah PostgreSQL berjalan dan variabel koneksi database tersedia.
-Di PowerShell, atur password dengan `$env:POSTGRES_PASSWORD="ganti-dengan-password-anda"` sebelum menjalankan Docker Compose dan aplikasi lokal.
+Di PowerShell, atur password dengan `$env:POSTGRES_PASSWORD="ganti-dengan-password-anda"`; di Command Prompt gunakan `set POSTGRES_PASSWORD=ganti-dengan-password-anda`.
 Selama pipeline berjalan, buka **Spark UI** di `http://localhost:4040` untuk melihat *job*, *stage*, dan DAG.
 
-Langkah dapat dijalankan satu per satu: `step1_bronze.py`, `step2_silver.py`, `step3_gold.py`, lalu `step4_laporan_statis.py`. Setelah itu muat hasilnya ke database dengan `python pipeline/load_postgres.py`.
+Untuk menjalankan langkah secara terpisah, gunakan skrip di folder `pipeline/` sesuai urutan Bronze → Silver → Gold. Pastikan metadata Gold sudah tersedia sebelum menjalankan `python pipeline/load_postgres.py`. Untuk pemrosesan lengkap, lebih praktis gunakan `python pipeline/run_pipeline.py`.
 
 ### Cara C — Klaster Spark virtual dengan Docker (1 master + 2 worker)
 
@@ -110,6 +112,8 @@ docker compose up -d dashboard
 # 5) Matikan semuanya
 docker compose down
 ```
+
+`docker compose down` mempertahankan volume database. Jangan tambahkan `-v` kecuali memang ingin menghapus data PostgreSQL.
 
 | Alamat | Isi |
 |---|---|
@@ -153,7 +157,7 @@ Periode 1 Okt 2025 – 30 Sep 2026, 10 provinsi, 6 kategori, 3 kanal, 5 metode b
 | `gold_metode_bayar` | `groupBy().pivot("status")` | Tingkat pembatalan per metode bayar |
 | `gold_data_quality` | agregasi kondisi di silver | Laporan kualitas data |
 | `gold_metadata` (PostgreSQL) | Metadata pipeline | Waktu pemuatan dan informasi pipeline |
-| `gold_metadata.json` (Parquet lokal) | — | Waktu pembaruan, ukuran tiap lapisan, durasi, latensi |
+| `gold_metadata.json` (file JSON lokal) | — | Waktu pembaruan, ukuran tiap lapisan, durasi, latensi |
 
 **Membaca `grouping_id` (kolom `gid`) pada `gold_cube`:** bit 4 = bulan diagregasi, bit 2 = provinsi diagregasi, bit 1 = kategori diagregasi.
 
@@ -207,11 +211,12 @@ Tabel Gold disimpan sebagai tabel PostgreSQL dengan nama yang sama. `gold_metada
 | Gejala | Penyebab & solusi |
 |---|---|
 | `JAVA_HOME is not set` / `java` tidak dikenal | Pasang JDK 17/21, atur `JAVA_HOME`, buka ulang terminal |
-| Windows: `winutils.exe` / `HADOOP_HOME unset` saat menulis Parquet | Pakai Cara C (Docker) atau WSL; dashboard tetap bisa dibuka lewat Cara A |
+| Windows: `winutils.exe` / `HADOOP_HOME unset` saat menulis Parquet | Pakai Cara C (Docker) atau WSL. Untuk dashboard saja, jalankan PostgreSQL dan loader terlebih dahulu seperti pada Cara A |
 | `OutOfMemoryError` | Turunkan `--rows`, atau naikkan `SPARK_DRIVER_MEMORY=4g` |
 | Arrow: `DirectByteBuffer not available` | Sudah ditangani: Arrow dimatikan di `spark_session.py` (tabel gold kecil, tidak perlu Arrow) |
 | Worker tidak muncul di `:8080` | `docker compose logs spark-worker-1`; pastikan Docker Desktop diberi RAM ≥ 6 GB |
 | Port 8080/4040/8501 terpakai | Ubah pemetaan port di `docker-compose.yml` (mis. `"18080:8080"`) |
+| Port PostgreSQL `5432` terpakai | Ubah `POSTGRES_HOST_PORT` untuk pemetaan Docker; untuk aplikasi lokal, set `POSTGRES_PORT` ke port host yang sama |
 | Tag image `spark:3.5.7-...` tidak ditemukan | Ganti `SPARK_TAG` di `Dockerfile` dengan tag 3.5.x lain dari Docker Hub |
 
 ---
